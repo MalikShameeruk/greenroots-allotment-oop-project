@@ -1,0 +1,5 @@
+first_name,last_name,email,phone,address,membership_type,concession_reason
+Grace,Adeyemi,grace.adeyemi@example.com,07700 900301,"14 Heath Gardens, Twickenham TW1 4LZ",STANDARD,
+Mohammed,Rahman,mohammed.rahman@example.com,07700 900302,"6 Fulwell Rd, Teddington TW11 0RQ",CONCESSIONARY,LOW_INCOME
+Isla,Murray,isla.murray@example.com,07700 900303,"22 Sheen Rd, Richmond TW9 1AE",CONCESSIONARY,STUDENT
+Broken,Row,not-an-email,07700 900304,"1 Nowhere",STANDARD,

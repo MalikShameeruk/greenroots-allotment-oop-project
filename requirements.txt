@@ -1,0 +1,4 @@
+# The application itself uses only the Python 3.12+ standard library
+# (csv, enum, json, math, os, random, tkinter).
+pytest>=8.0       # running the automated tests
+matplotlib>=3.8   # optional: occupancy chart in the Reports menu
