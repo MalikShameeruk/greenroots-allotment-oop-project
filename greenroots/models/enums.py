@@ -43,6 +43,12 @@ class ConcessionReason(LabelledEnum):
     STUDENT = "STUDENT"
     LOW_INCOME = "LOW_INCOME"
     DISABILITY = "DISABILITY"
+    WITHHELD = "WITHHELD"  # only set when a former member's record is anonymised
+
+    @classmethod
+    def selectable(cls) -> list["ConcessionReason"]:
+        """Reasons a user may choose; WITHHELD is reserved for anonymised records."""
+        return [reason for reason in cls if reason is not cls.WITHHELD]
 
 
 class FacilityType(LabelledEnum):
@@ -74,3 +80,17 @@ class AnnouncementCategory(LabelledEnum):
     EVENT = "EVENT"
     FACILITY_CLOSURE = "FACILITY_CLOSURE"
     GENERAL = "GENERAL"
+
+
+class ActivityCategory(LabelledEnum):
+    """Areas recorded in the activity (audit) log."""
+
+    SITE = "SITE"
+    PLOT = "PLOT"
+    MEMBER = "MEMBER"
+    ALLOCATION = "ALLOCATION"
+    BILLING = "BILLING"
+    PAYMENT = "PAYMENT"
+    ANNOUNCEMENT = "ANNOUNCEMENT"
+    DATA = "DATA"
+    PRIVACY = "PRIVACY"

@@ -174,6 +174,18 @@ class MaintenanceCharge:
         upcoming = self.next_instalment()
         return upcoming is not None and upcoming.due_date < on_date
 
+    def arrears_pence(self, on_date: SimpleDate) -> int:
+        """Amount that should have been paid before ``on_date`` but has not been."""
+        due_so_far = sum(i.amount_pence for i in self.schedule() if i.due_date < on_date)
+        return max(0, due_so_far - self.paid_pence)
+
+    def days_overdue(self, on_date: SimpleDate) -> int:
+        """Days since the earliest unpaid instalment fell due (0 when not overdue)."""
+        upcoming = self.next_instalment()
+        if upcoming is None or not upcoming.due_date < on_date:
+            return 0
+        return upcoming.due_date.days_until(on_date)
+
     # ----- Payments ----- #
     def validate_payment(self, amount_pence: int, payment_date: SimpleDate) -> None:
         if payment_date < self._issue_date:

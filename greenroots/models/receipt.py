@@ -74,6 +74,18 @@ class Receipt:
     def issue_date(self) -> SimpleDate:
         return self._issue_date
 
+    @property
+    def plot_holder_name(self) -> str:
+        return self._plot_holder_name
+
+    def redact_payer(self, replacement_name: str) -> None:
+        """Remove the payer's name when their record is anonymised.
+
+        The amount, date, reference and holder ID stay, so the financial
+        record is still complete.
+        """
+        self._plot_holder_name = replacement_name
+
     def render(self) -> str:
         """Return a printable, plain-text receipt."""
         width = 52

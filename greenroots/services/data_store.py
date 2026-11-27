@@ -7,6 +7,7 @@ enforced in one place.
 """
 
 from greenroots.exceptions import NotFoundError
+from greenroots.models.activity import ActivityEntry
 from greenroots.models.allocation import Allocation
 from greenroots.models.charge import MaintenanceCharge
 from greenroots.models.person import PlotHolder, SiteManager
@@ -55,6 +56,13 @@ class DataStore:
         self.active_allocation_by_plot: dict[str, str] = {}  # plot_id -> allocation_id
         self.email_index: dict[str, str] = {}  # email -> person_id
         self.charged_periods: set[tuple[str, int]] = set()  # (allocation_id, year)
+        self.activity: list[ActivityEntry] = []  # audit trail, oldest first
+
+    def record(self, date: SimpleDate, category, message: str) -> ActivityEntry:
+        """Append an entry to the activity (audit) log."""
+        entry = ActivityEntry(self.ids.next_id("LOG", width=5), date, category, message)
+        self.activity.append(entry)
+        return entry
 
     # ----- Lookup helpers that raise NotFoundError ----- #
     def get_site(self, site_id: str) -> AllotmentSite:
