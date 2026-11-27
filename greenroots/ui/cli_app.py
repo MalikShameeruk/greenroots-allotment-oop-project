@@ -49,6 +49,7 @@ class ConsoleApp:
             if self.io.confirm("Load sample data to explore the system?"):
                 summary = load_sample_data(self.system)
                 self.io.success(f"Sample data loaded: {describe_counts(summary)}.")
+                self.io.info(f"Session date: {self.system.today}")
         self.main_menu.run()
         self.io.print("Goodbye from GreenRoots!")
 
@@ -82,6 +83,8 @@ class ConsoleApp:
             MenuItem("Update contact details", self.update_holder),
             MenuItem("Change membership type", self.change_membership),
             MenuItem("Remove a plot holder", self.delete_holder),
+            MenuItem("Export a member's personal data (GDPR)", self.export_personal_data),
+            MenuItem("Anonymise a former member (GDPR)", self.anonymise_holder),
         ])
         managers_menu = Menu(io, "SITE MANAGERS", [
             MenuItem("List site managers", self.list_managers),
@@ -130,6 +133,8 @@ class ConsoleApp:
             MenuItem("Outstanding balances", self.report_outstanding),
             MenuItem("Payment history", self.payment_history),
             MenuItem("Save occupancy chart (PNG)", self.save_chart),
+            MenuItem("Overdue charges (who to chase)", self.report_overdue),
+            MenuItem("Activity log (audit trail)", self.report_activity),
         ])
         data_menu = Menu(io, "IMPORT / EXPORT (user-initiated only)", [
             MenuItem("Export all data to JSON", self.export_json),
@@ -414,7 +419,7 @@ class ConsoleApp:
         membership = self.io.ask_enum("Membership type", MembershipType)
         reason = None
         if membership is MembershipType.CONCESSIONARY:
-            reason = self.io.ask_enum("Concession reason", ConcessionReason)
+            reason = self._ask_concession_reason()
         registered = self.io.ask_date("Registration date", self.system.today)
         holder = self.system.members.register_plot_holder(first, last, email, phone, address, membership, reason, registered)
         self.io.success(f"Registered {holder} as a {holder.membership_summary()} member.")
@@ -433,9 +438,27 @@ class ConsoleApp:
         holder = self._pick_holder()
         self.io.info(f"Current membership: {holder.membership_summary()}")
         membership = self.io.ask_enum("New membership type", MembershipType)
-        reason = self.io.ask_enum("Concession reason", ConcessionReason) if membership is MembershipType.CONCESSIONARY else None
+        reason = self._ask_concession_reason() if membership is MembershipType.CONCESSIONARY else None
         updated = self.system.members.change_membership(holder.person_id, membership, reason)
         self.io.success(f"{updated.full_name} is now a {updated.membership_summary()} member (applies to future charges).")
+
+    def _ask_concession_reason(self) -> ConcessionReason:
+        return self.io.ask_choice("Concession reason", [(r, r.label) for r in ConcessionReason.selectable()])
+
+    def export_personal_data(self) -> None:
+        holder = self._pick_holder()
+        path = self.io.ask_text("File name", default=f"subject_access_{holder.person_id}.json")
+        saved = self.system.data_exchange.export_subject_access(holder.person_id, export_path(path))
+        self.io.success(f"All data held about {holder.person_id} saved to {saved}")
+        self.io.info("Send it securely to the member only, then delete your copy.")
+
+    def anonymise_holder(self) -> None:
+        holder = self._pick_holder()
+        self.io.info("Anonymising replaces names, contact details and any concession reason with placeholders.")
+        self.io.info("Charges, payments and receipts are kept for the accounts, without the member's name.")
+        if self.io.confirm(f"Anonymise {holder.full_name} ({holder.person_id})? This cannot be undone."):
+            self.system.members.anonymise_plot_holder(holder.person_id)
+            self.io.success(f"{holder.person_id} has been anonymised.")
 
     def delete_holder(self) -> None:
         holder = self._pick_holder()
@@ -709,6 +732,13 @@ class ConsoleApp:
     def report_outstanding(self) -> None:
         self.io.print(self.text.outstanding_balances())
 
+    def report_overdue(self) -> None:
+        self.io.print(self.text.overdue_charges())
+
+    def report_activity(self) -> None:
+        limit = self.io.ask_int("How many recent entries?", 1, 1000, 30)
+        self.io.print(self.text.activity_log(limit))
+
     def save_chart(self) -> None:
         path = self.io.ask_text("File name", default="occupancy_chart.png")
         saved = self.system.reports.save_occupancy_chart(export_path(path))
@@ -769,6 +799,7 @@ class ConsoleApp:
             self.system.clear_all_data()
         summary = load_sample_data(self.system)
         self.io.success(f"Sample data loaded: {describe_counts(summary)}.")
+        self.io.info(f"Session date: {self.system.today}")
 
     def clear_data(self) -> None:
         if self.io.confirm("Delete ALL in-memory data? Export to JSON first if you need a copy."):

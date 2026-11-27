@@ -9,7 +9,6 @@ the service/domain layers.
 
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
-from tkinter.scrolledtext import ScrolledText
 
 from greenroots.config import APP_TITLE, EXPORT_DIR
 from greenroots.exceptions import GreenRootsError, NotFoundError, ValidationError
@@ -26,6 +25,7 @@ from greenroots.sample_data import load_sample_data
 from greenroots.services.charge_calculator import ChargePolicy
 from greenroots.services.system import GreenRootsSystem
 from greenroots.ui.text_format import format_table
+from greenroots.ui.theme import MAROON, ZINC_50, ZINC_100, apply_theme, button_style_for, style_text_widget
 from greenroots.ui.text_reports import TextReports, describe_counts
 from greenroots.utils.money import format_money, to_pence
 
@@ -73,6 +73,7 @@ class FormDialog(tk.Toplevel):
         self.title(title)
         self.transient(parent)
         self.resizable(False, False)
+        self.configure(background=ZINC_100)
         self._on_submit = on_submit
         self._inputs: dict[str, tuple[str, object]] = {}
 
@@ -87,6 +88,7 @@ class FormDialog(tk.Toplevel):
                 self._inputs[field.key] = ("var", variable)
             elif field.kind == "multiline":
                 widget = tk.Text(body, width=46, height=5, wrap="word", font=("TkDefaultFont", 10))
+                style_text_widget(widget)
                 widget.insert("1.0", field.default)
                 self._inputs[field.key] = ("text", widget)
             else:
@@ -99,7 +101,7 @@ class FormDialog(tk.Toplevel):
         buttons = ttk.Frame(body)
         buttons.grid(row=len(fields), column=0, columnspan=2, sticky="e", pady=(12, 0))
         ttk.Button(buttons, text="Save", command=self._submit).pack(side="left", padx=4)
-        ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="left")
+        ttk.Button(buttons, text="Cancel", style="Secondary.TButton", command=self.destroy).pack(side="left")
         self.bind("<Escape>", lambda _event: self.destroy())
         if first_widget is not None:
             first_widget.focus_set()
@@ -123,6 +125,33 @@ class FormDialog(tk.Toplevel):
             messagebox.showinfo("Done", message, parent=parent)
 
 
+class TextView(ttk.Frame):
+    """Read-only monospaced text with vertical AND horizontal scrollbars.
+
+    Report tables are wider than the window, so lines are not wrapped; the
+    horizontal scrollbar keeps every column reachable.
+    """
+
+    def __init__(self, parent, height: int = 20):
+        super().__init__(parent)
+        self.text = tk.Text(self, wrap="none", font=("Courier", 10), height=height, state="disabled")
+        style_text_widget(self.text)
+        vertical = ttk.Scrollbar(self, orient="vertical", command=self.text.yview)
+        horizontal = ttk.Scrollbar(self, orient="horizontal", command=self.text.xview)
+        self.text.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        self.text.grid(row=0, column=0, sticky="nsew")
+        vertical.grid(row=0, column=1, sticky="ns")
+        horizontal.grid(row=1, column=0, sticky="ew")
+        self.rowconfigure(0, weight=1)
+        self.columnconfigure(0, weight=1)
+
+    def set_text(self, content: str) -> None:
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        self.text.insert("1.0", content)
+        self.text.configure(state="disabled")
+
+
 class TextWindow(tk.Toplevel):
     """A read-only window for receipts, statements and charge details."""
 
@@ -130,11 +159,11 @@ class TextWindow(tk.Toplevel):
         super().__init__(parent)
         self.title(title)
         self.geometry("900x560")
-        viewer = ScrolledText(self, wrap="none", font=("Courier", 10))
-        viewer.pack(fill="both", expand=True)
-        viewer.insert("1.0", text)
-        viewer.configure(state="disabled")
-        ttk.Button(self, text="Close", command=self.destroy).pack(pady=6)
+        self.configure(background=ZINC_100)
+        viewer = TextView(self)
+        viewer.pack(fill="both", expand=True, padx=8, pady=(8, 0))
+        viewer.set_text(text)
+        ttk.Button(self, text="Close", style="Secondary.TButton", command=self.destroy).pack(pady=8)
 
 
 class TablePanel(ttk.Frame):
@@ -150,12 +179,18 @@ class TablePanel(ttk.Frame):
         self.tree.configure(yscrollcommand=scrollbar.set)
         self.tree.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
+        self.tree.tag_configure("odd", background=ZINC_50)
+        self.tree.tag_configure("overdue", foreground=MAROON)
 
     def load(self, rows: list[list]) -> None:
         selected = self.selected_id()
         self.tree.delete(*self.tree.get_children())
-        for row in rows:
-            self.tree.insert("", "end", iid=str(row[0]), values=[str(value) for value in row])
+        for index, row in enumerate(rows):
+            values = [str(value) for value in row]
+            tags = ["odd"] if index % 2 else []
+            if any("OVERDUE" in value for value in values):
+                tags.append("overdue")
+            self.tree.insert("", "end", iid=str(row[0]), values=values, tags=tags)
         if selected and self.tree.exists(selected):
             self.tree.selection_set(selected)
 
@@ -184,7 +219,8 @@ class BaseTab(ttk.Frame):
     def toolbar(self, parent, buttons: list[tuple[str, object]]) -> ttk.Frame:
         bar = ttk.Frame(parent)
         for text, command in buttons:
-            ttk.Button(bar, text=text, command=lambda c=command: self.app.run_action(c)).pack(side="left", padx=(0, 6))
+            ttk.Button(bar, text=text, style=button_style_for(text),
+                       command=lambda c=command: self.app.run_action(c)).pack(side="left", padx=(0, 6))
         return bar
 
     def refresh(self) -> None:
@@ -215,15 +251,12 @@ class DashboardTab(BaseTab):
             ("All sites report", lambda: self.app.show_text("All sites", self.app.text.all_sites())),
             ("Save occupancy chart", self.save_chart),
         ]).pack(anchor="w", pady=(0, 8))
-        self.output = ScrolledText(self, wrap="none", font=("Courier", 10), height=30)
+        self.output = TextView(self, height=30)
         self.output.pack(fill="both", expand=True)
 
     def refresh(self) -> None:
-        text = self.app.text.organisation_summary() + "\n\n" + self.app.text.all_sites()
-        self.output.configure(state="normal")
-        self.output.delete("1.0", "end")
-        self.output.insert("1.0", text)
-        self.output.configure(state="disabled")
+        self.output.set_text("\n\n".join([self.app.text.organisation_summary(), self.app.text.all_sites(),
+                                           self.app.text.overdue_charges()]))
 
     def save_chart(self) -> None:
         path = filedialog.asksaveasfilename(
@@ -243,14 +276,14 @@ class SitesTab(BaseTab):
             ("Site report", self.site_report),
         ]).pack(anchor="w", pady=(0, 6))
         self.sites = TablePanel(self, [("Site ID", 80), ("Name", 180), ("Location", 260), ("Manager", 140),
-                                       ("Plots", 60), ("Occupied", 70), ("Occupancy", 80)], height=9)
+                                       ("Plots", 60), ("Occupied", 70), ("Occupancy", 80)], height=6)
         self.sites.pack(fill="both", expand=True)
         self.sites.tree.bind("<<TreeviewSelect>>", lambda _e: self.refresh_facilities())
 
-        ttk.Label(self, text="Facilities at the selected site", font=("TkDefaultFont", 10, "bold")).pack(anchor="w", pady=(10, 4))
+        ttk.Label(self, text="Facilities at the selected site", style="Section.TLabel").pack(anchor="w", pady=(10, 4))
         self.toolbar(self, [("Add facility", self.add_facility), ("Edit facility", self.edit_facility),
                             ("Remove facility", self.remove_facility)]).pack(anchor="w", pady=(0, 6))
-        self.facilities = TablePanel(self, [("Facility ID", 90), ("Name", 200), ("Type", 160), ("Description", 320)], height=6)
+        self.facilities = TablePanel(self, [("Facility ID", 90), ("Name", 200), ("Type", 160), ("Description", 320)], height=4)
         self.facilities.pack(fill="both", expand=True)
 
     def refresh(self) -> None:
@@ -425,26 +458,38 @@ class PlotsTab(BaseTab):
 class PeopleTab(BaseTab):
     def __init__(self, notebook, app):
         super().__init__(notebook, app, "Plot Holders & Managers")
-        ttk.Label(self, text="Plot holders", font=("TkDefaultFont", 10, "bold")).pack(anchor="w")
+        ttk.Label(self, text="Plot holders", style="Section.TLabel").pack(anchor="w")
         self.toolbar(self, [
             ("Register", self.register_holder), ("Edit details", self.edit_holder),
             ("Change membership", self.change_membership), ("Remove", self.remove_holder),
-            ("Statement", self.statement),
+            ("Statement", self.statement), ("Export personal data", self.export_personal_data),
+            ("Anonymise", self.anonymise),
         ]).pack(anchor="w", pady=(4, 6))
+        search_row = ttk.Frame(self)
+        search_row.pack(anchor="w", pady=(0, 6))
+        ttk.Label(search_row, text="Search name, email or ID:").pack(side="left")
+        self.search_text = tk.StringVar()
+        search_entry = ttk.Entry(search_row, textvariable=self.search_text, width=36)
+        search_entry.pack(side="left", padx=6)
+        search_entry.bind("<KeyRelease>", lambda _e: self.refresh())
+        ttk.Button(search_row, text="Clear", style="Secondary.TButton",
+                   command=lambda: (self.search_text.set(""), self.refresh())).pack(side="left")
         self.holders = TablePanel(self, [("Holder ID", 80), ("Name", 160), ("Membership", 200), ("Email", 230),
-                                         ("Phone", 120), ("Plots held", 110)], height=11)
+                                         ("Phone", 120), ("Plots held", 110)], height=8)
         self.holders.pack(fill="both", expand=True)
 
-        ttk.Label(self, text="Site managers", font=("TkDefaultFont", 10, "bold")).pack(anchor="w", pady=(10, 0))
+        ttk.Label(self, text="Site managers", style="Section.TLabel").pack(anchor="w", pady=(10, 0))
         self.toolbar(self, [("Register", self.register_manager), ("Edit details", self.edit_manager),
                             ("Remove", self.remove_manager)]).pack(anchor="w", pady=(4, 6))
         self.managers = TablePanel(self, [("Manager ID", 90), ("Name", 160), ("Email", 250), ("Phone", 120),
-                                          ("Sites managed", 280)], height=5)
+                                          ("Sites managed", 280)], height=3)
         self.managers.pack(fill="both", expand=True)
 
     def refresh(self) -> None:
+        term = self.search_text.get().strip().lower()
         self.holders.load([[r["holder_id"], r["name"], r["membership"], r["email"], r["phone"], r["plots"]]
-                           for r in self.system.reports.holder_directory()])
+                           for r in self.system.reports.holder_directory()
+                           if not term or term in f"{r['holder_id']} {r['name']} {r['email']}".lower()])
         self.managers.load([
             [m.person_id, m.full_name, m.email, m.phone,
              ", ".join(s.name for s in self.system.members.sites_managed_by(m.person_id)) or "-"]
@@ -475,7 +520,7 @@ class PeopleTab(BaseTab):
         FormDialog(self, "Register plot holder", self._contact_fields() + [
             Field("address", "Postal address"),
             Field("membership", "Membership type", "choice", labels(MembershipType)),
-            Field("reason", "Concession reason", "choice", [NONE_OPTION] + labels(ConcessionReason)),
+            Field("reason", "Concession reason", "choice", [NONE_OPTION] + self._reason_labels()),
             Field("registered", "Registration date", default=str(self.system.today)),
         ], save)
 
@@ -499,7 +544,7 @@ class PeopleTab(BaseTab):
             return f"{updated.full_name} is now {updated.membership_summary()} (applies to future charges)."
         FormDialog(self, f"Membership for {holder.full_name}", [
             Field("membership", "Membership type", "choice", labels(MembershipType), holder.membership_type.label),
-            Field("reason", "Concession reason", "choice", [NONE_OPTION] + labels(ConcessionReason)),
+            Field("reason", "Concession reason", "choice", [NONE_OPTION] + self._reason_labels()),
         ], save)
 
     def remove_holder(self) -> None:
@@ -510,6 +555,26 @@ class PeopleTab(BaseTab):
     def statement(self) -> None:
         holder_id = self.holders.require_selection("plot holder")
         self.app.show_text("Plot holder statement", self.app.text.holder_statement(holder_id))
+
+    @staticmethod
+    def _reason_labels() -> list[str]:
+        return [reason.label for reason in ConcessionReason.selectable()]
+
+    def export_personal_data(self) -> None:
+        holder_id = self.holders.require_selection("plot holder")
+        path = filedialog.asksaveasfilename(parent=self, initialdir=EXPORT_DIR, defaultextension=".json",
+                                            initialfile=f"subject_access_{holder_id}.json", filetypes=[("JSON", "*.json")])
+        if path:
+            saved = self.system.data_exchange.export_subject_access(holder_id, path)
+            messagebox.showinfo("Personal data exported", f"Saved to {saved}\n\nSend it securely to the member only.",
+                                parent=self)
+
+    def anonymise(self) -> None:
+        holder = self.system.members.get_plot_holder(self.holders.require_selection("plot holder"))
+        question = (f"Anonymise {holder.full_name} ({holder.person_id})?\n\nNames, contact details and any concession "
+                    "reason are replaced. Charges and payments are kept for the accounts. This cannot be undone.")
+        if messagebox.askyesno("Anonymise former member", question, parent=self):
+            self.system.members.anonymise_plot_holder(holder.person_id)
 
     def register_manager(self) -> None:
         def save(v):
@@ -623,7 +688,8 @@ class BillingTab(BaseTab):
             ("Charge details", self.details), ("Cancel charge", self.cancel),
         ]).pack(anchor="w", pady=(6, 4))
         self.toolbar(self, [
-            ("Receipts", self.receipts), ("Charging rules", self.rules), ("Edit rates", self.edit_rates),
+            ("Preview charge", self.preview), ("Receipts", self.receipts), ("Charging rules", self.rules),
+            ("Edit rates", self.edit_rates),
         ]).pack(anchor="w", pady=(0, 6))
         self.table = TablePanel(self, [("Charge ID", 85), ("Year", 50), ("Plot holder", 160), ("Total", 80),
                                        ("Paid", 80), ("Outstanding", 90), ("Status", 160), ("Arrangement", 160)], height=18)
@@ -673,6 +739,25 @@ class BillingTab(BaseTab):
             return f"{len(created)} charge(s) raised, {len(skipped)} allocation(s) skipped."
         FormDialog(self, "Raise annual charges", [Field("year", "Charge year", default=str(self.system.today.year))], save)
 
+    def preview(self) -> None:
+        allocations = [f"{a.allocation_id} - {a.plot_holder.full_name}, plot {a.plot.plot_number}"
+                       for a in self.system.allocations.list_allocations()]
+        if not allocations:
+            raise NotFoundError("There are no allocations to preview.")
+
+        def show(v):
+            year = int(v["year"]) if v["year"].isdigit() else 0
+            lines = self.system.billing.preview_charge(option_id(v["allocation"]), year)
+            rows = [[line.description, format_money(line.amount_pence), line.explanation] for line in lines]
+            total = format_money(sum(line.amount_pence for line in lines))
+            self.app.show_text("Charge preview", "Preview only - nothing has been saved.\n\n"
+                               + format_table(["Item", "Amount", "Why"], rows, max_width=70) + f"\n  TOTAL: {total}")
+            return None
+        FormDialog(self, "Preview a charge", [
+            Field("allocation", "Allocation", "choice", allocations),
+            Field("year", "Charge year", default=str(self.system.today.year)),
+        ], show)
+
     def change_plan(self) -> None:
         charge = self.system.billing.get_charge(self.table.require_selection("charge"))
 
@@ -715,10 +800,11 @@ class BillingTab(BaseTab):
         window = tk.Toplevel(self)
         window.title("Receipts")
         window.geometry("900x560")
+        window.configure(background=ZINC_100)
         table = TablePanel(window, [("Receipt No.", 100), ("Date", 90), ("Plot holder", 90), ("Amount", 80),
                                     ("Payment", 90)], height=8)
         table.pack(fill="x", padx=8, pady=8)
-        viewer = ScrolledText(window, font=("Courier", 10), height=20)
+        viewer = TextView(window)
         viewer.pack(fill="both", expand=True, padx=8, pady=(0, 8))
         table.load([[r.receipt_number, r.issue_date, r.plot_holder_id, format_money(r.amount_pence), r.payment_id]
                     for r in self.system.billing.list_receipts()])
@@ -726,8 +812,7 @@ class BillingTab(BaseTab):
         def show(_event=None):
             number = table.selected_id()
             if number:
-                viewer.delete("1.0", "end")
-                viewer.insert("1.0", self.system.billing.get_receipt(number).render())
+                viewer.set_text(self.system.billing.get_receipt(number).render())
         table.tree.bind("<<TreeviewSelect>>", show)
 
     def rules(self) -> None:
@@ -824,44 +909,47 @@ class AnnouncementsTab(BaseTab):
 class ReportsTab(BaseTab):
     def __init__(self, notebook, app):
         super().__init__(notebook, app, "Reports & Data")
-        left = ttk.Frame(self)
-        left.pack(side="left", fill="y", padx=(0, 10))
         reports = [
             ("Organisation summary", lambda: self.app.text.organisation_summary()),
             ("All sites at a glance", lambda: self.app.text.all_sites()),
-            ("Occupied & available plots", lambda: self.app.text.occupied_and_available()),
+            ("Occupied & free plots", lambda: self.app.text.occupied_and_available()),
             ("Plot holder directory", lambda: self.app.text.holder_directory()),
             ("Outstanding balances", lambda: self.app.text.outstanding_balances()),
             ("Payment history", lambda: self.app.text.payment_history()),
+            ("Overdue charges", lambda: self.app.text.overdue_charges()),
+            ("Activity log (audit)", lambda: self.app.text.activity_log(100)),
             ("Charging rules", lambda: self.app.text.charging_rules()),
         ]
-        ttk.Label(left, text="Reports", font=("TkDefaultFont", 10, "bold")).pack(anchor="w", pady=(0, 4))
-        for title, builder in reports:
-            ttk.Button(left, text=title, width=30,
-                       command=lambda b=builder: self.app.run_action(lambda: self.show(b()))).pack(pady=2)
+        report_box = ttk.LabelFrame(self, text="Reports", padding=6)
+        report_box.pack(fill="x")
+        for index, (title, builder) in enumerate(reports):
+            ttk.Button(report_box, text=title, width=22,
+                       command=lambda b=builder: self.app.run_action(lambda: self.show(b()))
+                       ).grid(row=index // 5, column=index % 5, padx=3, pady=3, sticky="ew")
 
-        ttk.Label(left, text="Import / export", font=("TkDefaultFont", 10, "bold")).pack(anchor="w", pady=(16, 4))
         exports = [
-            ("Export all data (JSON)", self.export_json),
-            ("Import all data (JSON)", self.import_json),
-            ("Export plot holders (CSV)", lambda: self.export_csv("plot_holders.csv", "export_plot_holders_csv")),
+            ("Export all (JSON)", self.export_json),
+            ("Import all (JSON)", self.import_json),
+            ("Export holders (CSV)", lambda: self.export_csv("plot_holders.csv", "export_plot_holders_csv")),
             ("Export plots (CSV)", lambda: self.export_csv("plots.csv", "export_plots_csv")),
             ("Export balances (CSV)", lambda: self.export_csv("outstanding_balances.csv", "export_outstanding_csv")),
             ("Export payments (CSV)", lambda: self.export_csv("payments.csv", "export_payments_csv")),
-            ("Import plot holders (CSV)", self.import_holders_csv),
+            ("Import holders (CSV)", self.import_holders_csv),
         ]
-        for title, command in exports:
-            ttk.Button(left, text=title, width=30, command=lambda c=command: self.app.run_action(c)).pack(pady=2)
+        data_box = ttk.LabelFrame(self, text="Import / export (only when you choose)", padding=6)
+        data_box.pack(fill="x", pady=(8, 8))
+        for index, (title, command) in enumerate(exports):
+            ttk.Button(data_box, text=title, width=22, command=lambda c=command: self.app.run_action(c)
+                       ).grid(row=index // 5, column=index % 5, padx=3, pady=3, sticky="ew")
 
-        self.output = ScrolledText(self, wrap="none", font=("Courier", 10))
-        self.output.pack(side="left", fill="both", expand=True)
+        self.output = TextView(self)
+        self.output.pack(fill="both", expand=True)
 
     def refresh(self) -> None:
         pass  # reports are generated on demand
 
     def show(self, text: str) -> None:
-        self.output.delete("1.0", "end")
-        self.output.insert("1.0", text)
+        self.output.set_text(text)
 
     def export_json(self) -> None:
         path = filedialog.asksaveasfilename(parent=self, initialdir=EXPORT_DIR, initialfile="greenroots_data.json",
@@ -901,18 +989,23 @@ class GreenRootsGUI:
         root.title(APP_TITLE)
         root.geometry("1180x720")
         root.minsize(980, 600)
-        style = ttk.Style(root)
-        if "clam" in style.theme_names():
-            style.theme_use("clam")
+        apply_theme(root)
 
-        header = ttk.Frame(root, padding=(10, 8))
+        header = ttk.Frame(root, padding=(14, 10), style="Header.TFrame")
         header.pack(fill="x")
-        ttk.Label(header, text="GreenRoots Community Association", font=("TkDefaultFont", 14, "bold")).pack(side="left")
-        ttk.Button(header, text="Clear data", command=lambda: self.run_action(self.clear_data)).pack(side="right", padx=4)
-        ttk.Button(header, text="Load sample data", command=lambda: self.run_action(self.load_sample)).pack(side="right", padx=4)
-        ttk.Button(header, text="Change date", command=lambda: self.run_action(self.change_date)).pack(side="right", padx=4)
-        self.date_label = ttk.Label(header, text="")
-        self.date_label.pack(side="right", padx=10)
+        ttk.Label(header, text="GreenRoots Community Association", style="Header.TLabel").pack(side="left")
+        ttk.Button(header, text="Clear data", style="Danger.TButton",
+                   command=lambda: self.run_action(self.clear_data)).pack(side="right", padx=4)
+        ttk.Button(header, text="Load sample data", style="Header.TButton",
+                   command=lambda: self.run_action(self.load_sample)).pack(side="right", padx=4)
+        ttk.Button(header, text="Change date", style="Header.TButton",
+                   command=lambda: self.run_action(self.change_date)).pack(side="right", padx=4)
+        self.date_label = ttk.Label(header, text="", style="HeaderInfo.TLabel")
+        self.date_label.pack(side="right", padx=12)
+
+        self.status = ttk.Label(root, text="All data is held in memory. Use Reports & Data to export a copy.",
+                                style="Status.TLabel", anchor="w")
+        self.status.pack(fill="x", side="bottom")
 
         notebook = ttk.Notebook(root)
         notebook.pack(fill="both", expand=True, padx=8, pady=(0, 8))
@@ -926,9 +1019,6 @@ class GreenRootsGUI:
             AnnouncementsTab(notebook, self),
             ReportsTab(notebook, self),
         ]
-        self.status = ttk.Label(root, text="All data is held in memory. Use Reports & Data to export a copy.",
-                                relief="sunken", anchor="w", padding=(6, 2))
-        self.status.pack(fill="x", side="bottom")
         self.refresh_all()
 
     def run_action(self, action) -> None:
@@ -962,7 +1052,8 @@ class GreenRootsGUI:
                 return
             self.system.clear_all_data()
         summary = load_sample_data(self.system)
-        messagebox.showinfo("Sample data", f"Loaded {describe_counts(summary)}.", parent=self.root)
+        messagebox.showinfo("Sample data", f"Loaded {describe_counts(summary)}.\nSession date: {self.system.today}",
+                            parent=self.root)
 
     def clear_data(self) -> None:
         if messagebox.askyesno("Clear data", "Delete ALL in-memory data?", parent=self.root):

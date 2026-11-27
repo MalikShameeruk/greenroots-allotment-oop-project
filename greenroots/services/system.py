@@ -5,6 +5,7 @@ and the Tkinter GUI share the same services, any business rule is written
 once and enforced the same way in both interfaces.
 """
 
+from greenroots.models.enums import ActivityCategory
 from greenroots.services.allocation_service import AllocationService
 from greenroots.services.announcement_service import AnnouncementService
 from greenroots.services.billing_service import BillingService
@@ -31,7 +32,7 @@ class GreenRootsSystem:
     ):
         self.clock = SessionClock(today)
         self.store = DataStore()
-        self.sites = SiteService(self.store)
+        self.sites = SiteService(self.store, self.clock)
         self.members = MemberService(self.store, self.clock)
         self.allocations = AllocationService(self.store, self.clock)
         self.billing = BillingService(self.store, self.clock, policy, gateway)
@@ -49,3 +50,4 @@ class GreenRootsSystem:
 
     def clear_all_data(self) -> None:
         self.store.clear()
+        self.store.record(self.clock.today, ActivityCategory.DATA, "All in-memory data cleared")

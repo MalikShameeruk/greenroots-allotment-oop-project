@@ -9,4 +9,4 @@ All application data is held in memory using Python collections
 operations are user-initiated only.
 """
 
-__version__ = "1.0.0"
+__version__ = "1.2.0"

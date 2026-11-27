@@ -33,6 +33,11 @@ python main_gui.py
 python -m pytest -v
 ```
 
+The GUI uses a consistent colour theme (`greenroots/ui/theme.py`), where each colour has one meaning:
+**dark blue** for structure (header, selected tab, table headings), **teal** for normal actions and the
+selected row, **dark maroon** for destructive actions (delete, remove, cancel, anonymise) and overdue
+charges, and **zinc** greys for backgrounds, panels and secondary buttons.
+
 In **VS Code**, open the project folder and use *Run and Debug*. Three launch configurations are
 provided (console app, GUI, tests). The *Testing* panel also finds the pytest suite automatically.
 
@@ -55,6 +60,9 @@ provided (console app, GUI, tests). The *Testing* panel also finds the pytest su
 | g | Site manager reporting | `services/report_service.py`, `ui/text_reports.py` |
 | h | Site announcements | `models/announcement.py`, `services/announcement_service.py` |
 | i | Maintainability and scalability | Layered architecture, `GreenRootsSystem` facade, polymorphic extension points |
+| + | Overdue charges report (arrears, days overdue, contact) | `ReportService.overdue_charges`, `MaintenanceCharge.arrears_pence` |
+| + | Data protection: subject access export and anonymisation | `DataExchangeService.export_subject_access`, `MemberService.anonymise_plot_holder` |
+| + | Activity (audit) log of every change | `models/activity.py`, `DataStore.record`, `ReportService.activity_log` |
 
 ---
 
@@ -75,7 +83,8 @@ greenroots-allotment/
 │   │   ├── allocation.py
 │   │   ├── charge.py           # MaintenanceCharge + ChargeLine
 │   │   ├── payment.py          # PaymentPlan -> OneOffPlan / InstalmentPlan, Payment
-│   │   └── receipt.py
+│   │   ├── receipt.py
+│   │   └── activity.py         # ActivityEntry for the audit log
 │   ├── services/               # business rules / use cases
 │   │   ├── data_store.py       # in-memory dicts, sets and indexes + SessionClock
 │   │   ├── site_service.py  member_service.py  allocation_service.py
@@ -85,7 +94,7 @@ greenroots-allotment/
 │   │   └── system.py           # GreenRootsSystem facade used by both UIs
 │   ├── ui/
 │   │   ├── console_io.py  menu.py  cli_app.py      # menu-driven interface
-│   │   ├── gui_app.py                               # Tkinter interface
+│   │   ├── gui_app.py  theme.py                     # Tkinter interface + colour theme
 │   │   └── text_format.py  text_reports.py          # shared report layout
 │   └── utils/                  # SimpleDate, money (pence), validators, IdGenerator
 ├── tests/                      # pytest: unit, component and application-level tests
@@ -234,10 +243,20 @@ exactly, with any leftover pence added to the first instalment.
 * **Payment processing is simulated** (`SimulatedPaymentGateway`): card payments over £500 are
   declined, an optional seeded random decline rate is available, and authorisation codes come from
   `random`.
-* **Data protection (UK GDPR):** only the personal data needed to run a tenancy is stored. Removing a
-  plot holder deletes their personal record. Receipts keep a minimal snapshot for financial records.
-  Exports are user-initiated, and the `exports/` folder is excluded from Git so personal data is
-  never committed.
+* **Data protection (UK GDPR):** only the personal data needed to run a tenancy is stored.
+  * *Right of access:* *Plot holders → Export a member's personal data* writes everything held about
+    one member (details, allocations, charges, receipts, purposes) to a JSON file.
+  * *Right to erasure vs. financial records:* a member with no charges can be deleted. A member with
+    charges cannot be deleted, because the accounts must keep those records. Instead they are
+    **anonymised**: name, email, phone, address and any concession reason (which can reveal health
+    or income details) are replaced with placeholders. The payer name on their receipts is redacted too,
+    while the amounts still add up.
+  * The activity log stores IDs, not names or contact details, so it is not another copy of personal data.
+  * Exports are user-initiated, and the `exports/` folder is excluded from Git so personal data is
+    never committed.
+* **Date rules:** payments, registrations, allocation end dates and charge issue dates cannot be later
+  than the session date. Charges can be raised for next year at the latest. A business record dated
+  in the future would make overdue and balance reports wrong.
 
 ---
 
@@ -253,7 +272,8 @@ python -m pytest -v
 | `tests/test_models.py` | Class | Encapsulation, polymorphism, status transitions, payment plans, charge status |
 | `tests/test_services.py` | Component | All business rules: double-booking, plot limits, charge calculation, payments, reports |
 | `tests/test_data_exchange.py` | Component | JSON round-trip, rejecting invalid files, CSV import/export |
-| `tests/test_console_app.py` | Application | Scripted end-to-end runs of the console menu, re-prompting, cancel, error display |
+| `tests/test_rules_privacy_audit.py` | Component | Date rules, overdue report, GDPR export and anonymisation, activity log |
+| `tests/test_console_app.py` | Application | Scripted end-to-end runs of the console menu, re-prompting, cancel, error display, new reports and GDPR actions |
 
 ---
 
@@ -261,3 +281,13 @@ python -m pytest -v
 
 *Import / export → Import new plot holders from CSV*, then enter `samples/new_plot_holders.csv`.
 Three rows are imported and the deliberately broken fourth row is reported with its line number.
+
+---
+
+## 9. Version history
+
+| Version | Changes |
+|---------|---------|
+| 1.2 | GUI colour theme (dark blue, teal, dark maroon, zinc): coloured header and tabs, teal action buttons, maroon buttons for destructive actions, striped tables with overdue charges in maroon, styled forms and report views. |
+| 1.1 | Date rules (no future-dated payments, registrations, allocation end dates or charge issue dates; charge year limit). Overdue charges report with arrears and days overdue. UK GDPR subject access export and anonymisation of former members. Activity (audit) log, included in JSON export and import. GUI: member search, charge preview, overdue and audit reports, horizontal scrolling for wide reports. 120 automated tests. |
+| 1.0 | Requirements a–i: sites, plots, plot holders, allocations, maintenance charges, payments and receipts, reports, announcements; console and Tkinter interfaces; JSON/CSV import and export; 98 automated tests. |

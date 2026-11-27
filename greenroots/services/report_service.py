@@ -166,6 +166,41 @@ class ReportService:
             row["overdue"] = row["overdue"] or charge.is_overdue(self._clock.today)
         return sorted(totals.values(), key=lambda r: (-r["outstanding_pence"], r["holder_id"]))
 
+    def overdue_charges(self) -> list[dict]:
+        """Charges with an instalment past its due date, longest overdue first.
+
+        Includes the contact email so the site manager can send a reminder.
+        """
+        today = self._clock.today
+        rows = []
+        for charge in self._store.charges.values():
+            days = charge.days_overdue(today)
+            if days <= 0:
+                continue
+            holder = self._store.plot_holders.get(charge.plot_holder_id)
+            upcoming = charge.next_instalment()
+            rows.append(
+                {
+                    "charge_id": charge.charge_id,
+                    "holder_id": charge.plot_holder_id,
+                    "holder": self._store.holder_name(charge.plot_holder_id),
+                    "email": holder.email if holder and not holder.is_anonymised else "-",
+                    "site": self._store.site_name(charge.site_id),
+                    "due_date": str(upcoming.due_date),
+                    "days_overdue": days,
+                    "arrears_pence": charge.arrears_pence(today),
+                    "outstanding_pence": charge.outstanding_pence,
+                    "arrangement": charge.payment_plan.name(),
+                }
+            )
+        return sorted(rows, key=lambda r: (-r["days_overdue"], r["charge_id"]))
+
+    def activity_log(self, limit: int | None = None, category=None) -> list:
+        """Audit trail entries, newest first."""
+        entries = [e for e in self._store.activity if category is None or e.category is category]
+        entries = list(reversed(entries))
+        return entries[:limit] if limit else entries
+
     def payment_history(self, holder_id: str | None = None, site_id: str | None = None) -> list[dict]:
         rows = []
         for charge in self._store.charges.values():

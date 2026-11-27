@@ -123,6 +123,30 @@ class PlotHolder(Person):
         super().__init__(person_id, first_name, last_name, email, phone)
         self.address = address
         self._registration_date = SimpleDate.coerce(registration_date)
+        self._anonymised = False
+
+    # ----- Data protection ----- #
+    ANONYMISED_FIRST_NAME = "Former"
+    ANONYMISED_LAST_NAME = "Member"
+    ANONYMISED_PHONE = "00000 000000"
+    ANONYMISED_ADDRESS = "Removed under the data protection policy"
+
+    @property
+    def is_anonymised(self) -> bool:
+        return self._anonymised
+
+    def anonymise(self, placeholder_email: str) -> None:
+        """Replace personal details with placeholders, keeping the ID for financial records.
+
+        The record stays so that historical charges and payments still add up,
+        but nothing in it identifies the person any more.
+        """
+        self.first_name = self.ANONYMISED_FIRST_NAME
+        self.last_name = self.ANONYMISED_LAST_NAME
+        self.email = placeholder_email
+        self.phone = self.ANONYMISED_PHONE
+        self.address = self.ANONYMISED_ADDRESS
+        self._anonymised = True
 
     @property
     def address(self) -> str:
@@ -165,6 +189,7 @@ class PlotHolder(Person):
                 "type": self.membership_type.value,
                 "address": self._address,
                 "registration_date": str(self._registration_date),
+                "anonymised": self._anonymised,
             }
         )
         return data
@@ -183,8 +208,12 @@ class PlotHolder(Person):
         )
         membership = MembershipType.from_value(data["type"])
         if membership is MembershipType.CONCESSIONARY:
-            return ConcessionaryMember(*common, ConcessionReason.from_value(data["concession_reason"]))
-        return StandardMember(*common)
+            holder = ConcessionaryMember(*common, ConcessionReason.from_value(data["concession_reason"]))
+        else:
+            holder = StandardMember(*common)
+        if data.get("anonymised"):
+            holder.anonymise(holder.email)
+        return holder
 
 
 class StandardMember(PlotHolder):
@@ -249,6 +278,11 @@ class ConcessionaryMember(PlotHolder):
 
     def membership_summary(self) -> str:
         return f"{self.membership_type.label} ({self._concession_reason.label})"
+
+    def anonymise(self, placeholder_email: str) -> None:
+        """Also remove the concession reason, which can reveal health or income details."""
+        super().anonymise(placeholder_email)
+        self._concession_reason = ConcessionReason.WITHHELD
 
     def to_dict(self) -> dict:
         data = super().to_dict()

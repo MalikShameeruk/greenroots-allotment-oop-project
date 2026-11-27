@@ -21,7 +21,11 @@ def test_json_round_trip_restores_identical_data(sample_system, tmp_path):
     assert counts == {"sites": 3, "plot_holders": 8, "allocations": 9, "charges": 8}
     original = sample_system.data_exchange.build_snapshot()
     copy = restored.data_exchange.build_snapshot()
+    original_log, copied_log = original.pop("activity"), copy.pop("activity")
     assert original == copy
+    # The audit trail is restored too, plus one entry recording the import itself.
+    assert copied_log[:-1] == original_log
+    assert copied_log[-1]["category"] == "DATA" and "import" in copied_log[-1]["message"]
 
 
 def test_imported_data_keeps_business_rules_and_new_ids(sample_system, tmp_path):
