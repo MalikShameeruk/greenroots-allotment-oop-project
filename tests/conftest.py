@@ -29,7 +29,7 @@ def ctx(system) -> Context:
     c = Context()
     c.system = system
     c.manager = system.members.register_site_manager("Helen", "Okafor", "helen@example.com", "020 7946 0101")
-    c.site = system.sites.create_site("Riverside", "Riverside Road, TW1", "Test site", c.manager.person_id)
+    c.site = system.sites.create_site("Willow Lane", "Willow Lane, TW2", "Test site", c.manager.person_id)
     for name in ("Water point", "Tool shed", "Toilet"):
         system.sites.add_facility(c.site.site_id, name, FacilityType.OTHER)
     c.plot_a1 = system.sites.add_plot(c.site.site_id, "A1", 250, "North")

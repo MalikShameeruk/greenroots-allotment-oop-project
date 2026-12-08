@@ -18,7 +18,7 @@ def test_json_round_trip_restores_identical_data(sample_system, tmp_path):
     path = sample_system.data_exchange.export_json(temp_file(tmp_path, "data.json"))
     restored = GreenRootsSystem(today="2026-12-01")
     counts = restored.data_exchange.import_json(path)
-    assert counts == {"sites": 3, "plot_holders": 8, "allocations": 9, "charges": 8}
+    assert counts == {"sites": 2, "plot_holders": 3, "allocations": 2, "charges": 2}
     original = sample_system.data_exchange.build_snapshot()
     copy = restored.data_exchange.build_snapshot()
     assert original == copy
@@ -33,7 +33,7 @@ def test_imported_data_keeps_business_rules_and_new_ids(sample_system, tmp_path)
     with pytest.raises(AllocationError):
         restored.allocations.allocate_plot(occupied.plot_id, holder.person_id)
     new_plot = restored.sites.add_plot("SITE-001", "Z9", 100)
-    assert new_plot.plot_id == "PLOT-0016"
+    assert new_plot.plot_id == "PLOT-0004"  # the sample data has 3 plots
 
 
 def test_invalid_json_leaves_current_data_untouched(sample_system, tmp_path):
@@ -42,7 +42,7 @@ def test_invalid_json_leaves_current_data_untouched(sample_system, tmp_path):
         json.dump({"format": "greenroots-allotment", "version": 1, "plot_holders": [{"person_id": "PH-1"}]}, handle)
     with pytest.raises(DataExchangeError):
         sample_system.data_exchange.import_json(bad)
-    assert len(sample_system.members.list_plot_holders()) == 8
+    assert len(sample_system.members.list_plot_holders()) == 3
 
 
 def test_rejects_inconsistent_occupancy(sample_system, tmp_path):
@@ -66,7 +66,7 @@ def test_csv_exports(sample_system, tmp_path):
     path = sample_system.data_exchange.export_outstanding_csv(temp_file(tmp_path, "owed.csv"))
     with open(path, encoding="utf-8") as handle:
         rows = list(csv.DictReader(handle))
-    assert rows[0]["name"] == "Tom Gallagher" and rows[0]["outstanding_gbp"] == "150.00"
+    assert rows[0]["name"] == "Maryam Hussain" and rows[0]["outstanding_gbp"] == "36.66"
     for method in ("export_plot_holders_csv", "export_plots_csv", "export_payments_csv"):
         assert os.path.isfile(getattr(sample_system.data_exchange, method)(temp_file(tmp_path, f"{method}.csv")))
 

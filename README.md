@@ -33,8 +33,7 @@ python main_gui.py
 python -m pytest -v
 ```
 
-In **VS Code**, open the project folder and use *Run and Debug*. Three launch configurations are
-provided (console app, GUI, tests). The *Testing* panel also finds the pytest suite automatically.
+
 
 > At start-up the console app asks for today's date (the `datetime` module is not on the permitted
 > module list, see section 6) and offers to load **sample data** so every feature can be explored.

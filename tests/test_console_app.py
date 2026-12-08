@@ -68,13 +68,13 @@ def test_full_member_journey(ctx):
 def test_invalid_input_is_re_prompted(ctx):
     answers = [
         "99", "abc", "2",  # out of range, not a number, then Sites & facilities
-        "3", "", "Oakfield", "Oak Lane", "", "n", "",  # empty name is re-prompted
+        "3", "", "Meadowbank", "Meadowbank Road", "", "n", "",  # empty name is re-prompted
         "0", "0",
     ]
     script = run_app(ctx.system, answers)
     assert "Please enter a number from 0 to 11." in script.text
     assert "A value is required" in script.text
-    assert ctx.system.sites.search_sites("Oak")
+    assert ctx.system.sites.search_sites("Meadow")
 
 
 def test_cancel_makes_no_changes(ctx):
@@ -100,5 +100,5 @@ def test_reports_render(sample_system):
     answers = ["9", "1", "", "2", "", "7", "", "0", "0"]
     script = run_app(sample_system, answers)
     assert "ORGANISATION SUMMARY" in script.text
-    assert "Riverside Gardens" in script.text
+    assert "Willow Lane Allotments" in script.text
     assert "OUTSTANDING BALANCES" in script.text

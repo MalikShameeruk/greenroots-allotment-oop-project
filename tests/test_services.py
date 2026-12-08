@@ -32,12 +32,12 @@ from greenroots.services.system import GreenRootsSystem
 class TestSiteService:
     def test_crud_for_sites(self, ctx):
         sites = ctx.system.sites
-        site = sites.create_site("Oakfield", "Oak Lane")
+        site = sites.create_site("Meadowbank", "Meadowbank Road")
         assert sites.get_site(site.site_id.lower()) is site  # IDs are case-insensitive
-        sites.update_site(site.site_id, name="Oakfield Allotments", description="Orchard")
-        assert site.name == "Oakfield Allotments"
+        sites.update_site(site.site_id, name="Meadowbank Gardens", description="Orchard")
+        assert site.name == "Meadowbank Gardens"
         with pytest.raises(DuplicateError):
-            sites.create_site("riverside", "Elsewhere")
+            sites.create_site("willow lane", "Elsewhere")
         sites.delete_site(site.site_id)
         with pytest.raises(NotFoundError):
             sites.get_site(site.site_id)
@@ -277,10 +277,10 @@ class TestAnnouncementService:
 class TestReportService:
     def test_sample_data_summary(self, sample_system):
         summary = sample_system.reports.system_summary()
-        assert summary["sites"] == 3 and summary["plots"] == 15
+        assert summary["sites"] == 2 and summary["plots"] == 3
         assert summary["occupied"] + summary["available"] + summary["unavailable"] == summary["plots"]
         assert summary["total_charged_pence"] == summary["total_paid_pence"] + summary["total_outstanding_pence"]
-        assert summary["members_with_plots"] == 7 and summary["members_waiting"] == 1
+        assert summary["members_with_plots"] == 2 and summary["members_waiting"] == 1
 
     def test_outstanding_balances_sorted_largest_first(self, sample_system):
         rows = sample_system.reports.outstanding_balances()

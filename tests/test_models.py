@@ -99,7 +99,7 @@ class TestPlotAndSite:
             Plot("PLOT-0001", "SITE-001", "A1", 0)
 
     def test_site_composition_and_unique_plot_numbers(self):
-        site = AllotmentSite("SITE-001", "Riverside", "Riverside Road")
+        site = AllotmentSite("SITE-001", "Willow Lane", "Willow Lane, Twickenham")
         site.add_plot(Plot("PLOT-0001", "SITE-001", "A1", 250))
         with pytest.raises(DuplicateError):
             site.add_plot(Plot("PLOT-0002", "SITE-001", "a1", 100))
@@ -108,7 +108,7 @@ class TestPlotAndSite:
         assert site.plot_count == 1 and site.total_area_sqm() == 250
 
     def test_site_protects_occupied_plots(self):
-        site = AllotmentSite("SITE-001", "Riverside", "Riverside Road")
+        site = AllotmentSite("SITE-001", "Willow Lane", "Willow Lane, Twickenham")
         plot = Plot("PLOT-0001", "SITE-001", "A1", 250)
         site.add_plot(plot)
         plot.mark_occupied()
@@ -117,7 +117,7 @@ class TestPlotAndSite:
             site.remove_plot("PLOT-0001")
 
     def test_plots_property_returns_a_copy(self):
-        site = AllotmentSite("SITE-001", "Riverside", "Riverside Road")
+        site = AllotmentSite("SITE-001", "Willow Lane", "Willow Lane, Twickenham")
         site.add_plot(Plot("PLOT-0001", "SITE-001", "A1", 250))
         site.plots.clear()
         assert site.plot_count == 1

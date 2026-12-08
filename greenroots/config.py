@@ -5,6 +5,7 @@ import os
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXPORT_DIR = os.path.join(PROJECT_ROOT, "exports")
 APP_TITLE = "GreenRoots Community Association - Allotment Management"
+OWNER_NAME = "Shameer"  # the developer, shown in the GUI
 
 
 def export_path(file_name: str) -> str:
