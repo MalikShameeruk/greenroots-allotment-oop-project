@@ -16,10 +16,22 @@ from greenroots.models.enums import (
 )
 from greenroots.models.payment import InstalmentPlan
 from greenroots.services.system import GreenRootsSystem
+from greenroots.utils.simple_date import SimpleDate
+
+# The sample records include events up to 1 October 2026 (the latest registration),
+# so the session date must be on or after it for the business rules to accept them.
+SAMPLE_EARLIEST_SESSION_DATE = SimpleDate(2026, 10, 1)
+SAMPLE_DEFAULT_SESSION_DATE = SimpleDate(2026, 12, 1)
 
 
 def load_sample_data(system: GreenRootsSystem) -> dict:
-    """Populate ``system`` with sample records and return a count summary."""
+    """Populate ``system`` with sample records and return a count summary.
+
+    If the session date is earlier than the sample events, it is moved forward
+    to 1 December 2026 so that no sample record is dated in the future.
+    """
+    if system.today < SAMPLE_EARLIEST_SESSION_DATE:
+        system.set_today(SAMPLE_DEFAULT_SESSION_DATE)
     members, sites, allocations, billing = system.members, system.sites, system.allocations, system.billing
 
     # ----- Site managers (2) ----- #

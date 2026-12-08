@@ -1,4 +1,14 @@
+"""Tkinter graphical interface for the GreenRoots allotment system.
 
+The GUI is a second "front end" on the same ``GreenRootsSystem`` used by the
+console menu. It holds no business rules of its own: it gathers input in
+small forms, calls a service method, and shows any ``GreenRootsError`` in a
+message window. This keeps the presentation layer separate from the
+service and domain layers.
+
+Layout: a maroon menu on the left side and one page at a time on the right.
+Colours: maroon and light green only, so the screens look calm and simple.
+"""
 
 import tkinter as tk
 from tkinter import filedialog, ttk
@@ -223,7 +233,10 @@ class TextWindow(tk.Toplevel):
 
 
 class TextBox(ttk.Frame):
-    """A white read-only text area with a scroll bar, for reports and receipts."""
+    """A white read-only text area with scroll bars, for reports and receipts.
+
+    Lines are not wrapped (report tables are wide), so there is a horizontal scroll bar too.
+    """
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -232,9 +245,13 @@ class TextBox(ttk.Frame):
                             highlightthickness=1, highlightbackground=GREEN_DARK, highlightcolor=MAROON,
                             state="disabled")
         down = ttk.Scrollbar(self, orient="vertical", command=self.text.yview)
-        self.text.configure(yscrollcommand=down.set)
-        self.text.pack(side="left", fill="both", expand=True)
-        down.pack(side="right", fill="y")
+        across = ttk.Scrollbar(self, orient="horizontal", command=self.text.xview)
+        self.text.configure(yscrollcommand=down.set, xscrollcommand=across.set)
+        self.text.grid(row=0, column=0, sticky="nsew")
+        down.grid(row=0, column=1, sticky="ns")
+        across.grid(row=1, column=0, sticky="ew")
+        self.rowconfigure(0, weight=1)
+        self.columnconfigure(0, weight=1)
 
     def show(self, content: str) -> None:
         self.text.configure(state="normal")
@@ -534,7 +551,8 @@ class MembersPage(Page):
         super().__init__(parent, app)
         ttk.Label(self, text="Plot holders", style="Section.TLabel").pack(anchor="w", pady=(0, 6))
         self.buttons(self, [("Add member", self.add_holder), ("Edit", self.edit_holder), ("Remove", self.remove_holder),
-                            ("Statement", self.statement)]).pack(anchor="w", pady=(0, 8))
+                            ("Statement", self.statement), ("Export data", self.export_personal_data),
+                            ("Anonymise", self.anonymise)]).pack(anchor="w", pady=(0, 8))
         self.holders = Table(self, [("Member ID", 90), ("Name", 160), ("Membership", 220), ("Email", 230),
                                     ("Phone", 120), ("Plots", 80)], height=6)
         self.holders.pack(fill="both", expand=True)
@@ -570,7 +588,8 @@ class MembersPage(Page):
         return [
             Field("membership", "Membership", "choice", labels(MembershipType),
                   holder.membership_type.label if holder else ""),
-            Field("reason", "Reason for lower price", "choice", [NONE_OPTION] + labels(ConcessionReason),
+            Field("reason", "Reason for lower price", "choice",
+                  [NONE_OPTION] + [r.label for r in ConcessionReason.selectable()],
                   reason.label if reason else NONE_OPTION),
         ]
 
@@ -613,6 +632,23 @@ class MembersPage(Page):
     def statement(self) -> None:
         holder_id = self.holders.require_selection("member")
         self.app.show_text("Member statement", self.app.text.holder_statement(holder_id))
+
+    def export_personal_data(self) -> None:
+        """UK GDPR right of access: save everything held about one member in a JSON file."""
+        holder_id = self.holders.require_selection("member")
+        path = filedialog.asksaveasfilename(parent=self, initialdir=EXPORT_DIR, defaultextension=".json",
+                                            initialfile=f"subject_access_{holder_id}.json",
+                                            filetypes=[("JSON", "*.json")])
+        if path:
+            saved = self.system.data_exchange.export_subject_access(holder_id, path)
+            show_info(self, "Personal data saved", f"Saved to {saved}\n\nSend it safely to the member only.")
+
+    def anonymise(self) -> None:
+        """Remove a former member's personal details but keep their payments for the accounts."""
+        holder = self.system.members.get_plot_holder(self.holders.require_selection("member"))
+        if ask_yes_no(self, f"Anonymise {holder.full_name} ({holder.person_id})?\n\nName and contact details are "
+                            "removed. Charges and payments are kept. This cannot be undone."):
+            self.system.members.anonymise_plot_holder(holder.person_id)
 
     def add_manager(self) -> None:
         def save(v):
@@ -890,8 +926,10 @@ class ReportsPage(Page):
             ("Taken and free plots", lambda: self.app.text.occupied_and_available()),
             ("Members and plots", lambda: self.app.text.holder_directory()),
             ("Money owed", lambda: self.app.text.outstanding_balances()),
+            ("Late payments", lambda: self.app.text.overdue_charges()),
             ("Payment history", lambda: self.app.text.payment_history()),
             ("How charges work", lambda: self.app.text.charging_rules()),
+            ("Activity log", lambda: self.app.text.activity_log(100)),
         ]
         for title, builder in reports:
             ttk.Button(left, text=title, style="Maroon.TButton", width=22,
@@ -973,8 +1011,6 @@ class GreenRootsGUI:
 
         footer = tk.Frame(side, background=MAROON)
         footer.pack(side="bottom", fill="x", padx=20, pady=18)
-        
-       
         tk.Label(footer, text=f"Made by {OWNER_NAME}", background=MAROON, foreground=GREEN, font=font(9)
                  ).pack(anchor="w")
 
@@ -1056,22 +1092,13 @@ class GreenRootsGUI:
         self.refresh_all()
 
     def refresh_all(self) -> None:
-
         for page in self.pages.values():
             page.refresh()
 
     def show_text(self, title: str, text: str) -> None:
         TextWindow(self.root, title, text)
 
-    # ----- Actions used by the side menu and the Reports page ----- #
-    def change_date(self) -> None:
-        def save(v):
-            self.system.set_today(v["date"])
-            self.refresh_all()
-            return f"Today's date is now {self.system.today}."
-        FormDialog(self.root, "Change date", [Field("date", "Today's date (YYYY-MM-DD)", default=str(self.system.today))],
-                   save)
-
+    # ----- Actions used by the Reports page ----- #
     def load_sample(self) -> None:
         if self.system.store.sites or self.system.store.plot_holders:
             if not ask_yes_no(self.root, "This removes the current data first. Continue?"):

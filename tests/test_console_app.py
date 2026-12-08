@@ -4,6 +4,8 @@
 application can be run end-to-end without a keyboard.
 """
 
+import os
+
 from greenroots.models.enums import PaymentStatus
 from greenroots.ui.cli_app import ConsoleApp
 from greenroots.ui.console_io import ConsoleIO
@@ -102,3 +104,23 @@ def test_reports_render(sample_system):
     assert "ORGANISATION SUMMARY" in script.text
     assert "Willow Lane Allotments" in script.text
     assert "OUTSTANDING BALANCES" in script.text
+
+
+def test_overdue_and_activity_reports_from_menu(sample_system):
+    answers = ["9", "10", "", "11", "5", "", "0", "0"]
+    script = run_app(sample_system, answers)
+    assert "OVERDUE CHARGES" in script.text and "Maryam Hussain" in script.text
+    assert "ACTIVITY LOG - latest 5" in script.text
+
+
+def test_gdpr_actions_from_menu(sample_system, tmp_path):
+    export_file = os.path.join(str(tmp_path), "sar_ph1.json")
+    answers = [
+        "4", "8", "PH-0001", export_file, "",  # export personal data
+        "9", "PH-0003", "y", "",  # anonymise a member with no plot and no charges
+        "0", "0",
+    ]
+    script = run_app(sample_system, answers)
+    assert os.path.isfile(export_file)
+    assert "PH-0003 has been anonymised." in script.text
+    assert sample_system.members.get_plot_holder("PH-0003").is_anonymised

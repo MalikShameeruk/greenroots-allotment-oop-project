@@ -1,18 +1,22 @@
 """Site, plot and facility management (requirements a and b)."""
 
 from greenroots.exceptions import DuplicateError, NotFoundError, OperationNotAllowedError
-from greenroots.models.enums import FacilityType, PlotStatus
+from greenroots.models.enums import ActivityCategory, FacilityType, PlotStatus
 from greenroots.models.facility import Facility
 from greenroots.models.plot import Plot
 from greenroots.models.site import AllotmentSite
-from greenroots.services.data_store import DataStore
+from greenroots.services.data_store import DataStore, SessionClock
 
 
 class SiteService:
     """Create, retrieve, update and remove sites, plots and facilities."""
 
-    def __init__(self, store: DataStore):
+    def __init__(self, store: DataStore, clock: SessionClock):
         self._store = store
+        self._clock = clock
+
+    def _log(self, category: ActivityCategory, message: str) -> None:
+        self._store.record(self._clock.today, category, message)
 
     # ================================================================== #
     # Sites
@@ -23,6 +27,7 @@ class SiteService:
         site = AllotmentSite(site_id, name, location, description, manager)
         self._ensure_unique_site_name(site.name)
         self._store.sites[site_id] = site
+        self._log(ActivityCategory.SITE, f"Site {site.site_id} '{site.name}' created")
         return site
 
     def update_site(
@@ -40,6 +45,7 @@ class SiteService:
             site.location = location
         if description is not None:
             site.description = description
+        self._log(ActivityCategory.SITE, f"Site {site.site_id} details updated")
         return site
 
     def delete_site(self, site_id: str) -> AllotmentSite:
@@ -57,11 +63,14 @@ class SiteService:
             self._store.facility_site_index.pop(facility.facility_id, None)
         for notice in site.announcements:
             self._store.announcement_site_index.pop(notice.announcement_id, None)
+        self._log(ActivityCategory.SITE, f"Site {site.site_id} '{site.name}' deleted with {site.plot_count} plot(s)")
         return self._store.sites.pop(site.site_id)
 
     def assign_manager(self, site_id: str, manager_id: str | None) -> AllotmentSite:
         site = self._store.get_site(site_id)
         site.manager = self._store.get_site_manager(manager_id) if manager_id else None
+        who = site.manager.person_id if site.manager else "no manager"
+        self._log(ActivityCategory.SITE, f"Site {site.site_id} manager set to {who}")
         return site
 
     def get_site(self, site_id: str) -> AllotmentSite:
@@ -93,6 +102,7 @@ class SiteService:
         plot = Plot(plot_id, site.site_id, plot_number, size_sqm, location_description)
         site.add_plot(plot)
         self._store.plot_site_index[plot_id] = site.site_id
+        self._log(ActivityCategory.PLOT, f"Plot {plot.plot_id} ({plot.plot_number}, {plot.size_sqm:g} m²) added to {site.site_id}")
         return plot
 
     def update_plot(
@@ -112,6 +122,7 @@ class SiteService:
             plot.size_sqm = size_sqm
         if location_description is not None:
             plot.location_description = location_description
+        self._log(ActivityCategory.PLOT, f"Plot {plot.plot_id} details updated")
         return plot
 
     def remove_plot(self, plot_id: str) -> Plot:
@@ -121,11 +132,13 @@ class SiteService:
             raise OperationNotAllowedError(f"Plot {plot.plot_number} has unpaid charges and cannot be removed.")
         removed = self._store.get_site(plot.site_id).remove_plot(plot.plot_id)
         self._store.plot_site_index.pop(plot.plot_id, None)
+        self._log(ActivityCategory.PLOT, f"Plot {plot.plot_id} removed from {plot.site_id}")
         return removed
 
     def set_plot_unavailable(self, plot_id: str) -> Plot:
         plot = self._store.get_plot(plot_id)
         plot.mark_unavailable()
+        self._log(ActivityCategory.PLOT, f"Plot {plot.plot_id} taken out of use")
         return plot
 
     def set_plot_available(self, plot_id: str) -> Plot:
@@ -135,6 +148,7 @@ class SiteService:
                 f"Plot {plot.plot_number} is occupied. End its allocation to make it available."
             )
         plot.mark_available()
+        self._log(ActivityCategory.PLOT, f"Plot {plot.plot_id} made available")
         return plot
 
     def get_plot(self, plot_id: str) -> Plot:
@@ -154,6 +168,7 @@ class SiteService:
         facility = Facility(self._store.ids.next_id("FAC", width=3), name, facility_type, description)
         site.add_facility(facility)
         self._store.facility_site_index[facility.facility_id] = site.site_id
+        self._log(ActivityCategory.SITE, f"Facility {facility.facility_id} added to {site.site_id}")
         return facility
 
     def update_facility(
@@ -175,6 +190,7 @@ class SiteService:
     def remove_facility(self, facility_id: str) -> Facility:
         facility = self._find_facility(facility_id)
         site_id = self._store.facility_site_index.pop(facility.facility_id)
+        self._log(ActivityCategory.SITE, f"Facility {facility.facility_id} removed from {site_id}")
         return self._store.get_site(site_id).remove_facility(facility.facility_id)
 
     def _find_facility(self, facility_id: str) -> Facility:

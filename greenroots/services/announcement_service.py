@@ -2,7 +2,7 @@
 
 from greenroots.exceptions import NotFoundError
 from greenroots.models.announcement import Announcement
-from greenroots.models.enums import AnnouncementCategory
+from greenroots.models.enums import ActivityCategory, AnnouncementCategory
 from greenroots.services.data_store import DataStore, SessionClock
 from greenroots.utils.simple_date import SimpleDate
 
@@ -35,6 +35,8 @@ class AnnouncementService:
         )
         site.add_announcement(notice)
         self._store.announcement_site_index[notice.announcement_id] = site.site_id
+        self._store.record(self._clock.today, ActivityCategory.ANNOUNCEMENT,
+                           f"{notice.announcement_id} published for {site.site_id}: {notice.title}")
         return notice
 
     def update(
@@ -60,11 +62,13 @@ class AnnouncementService:
             notice.expiry_date = None
         elif expiry_date:
             notice.expiry_date = expiry_date
+        self._store.record(self._clock.today, ActivityCategory.ANNOUNCEMENT, f"{notice.announcement_id} updated")
         return notice
 
     def delete(self, announcement_id: str) -> Announcement:
         notice = self.get(announcement_id)
         site_id = self._store.announcement_site_index.pop(notice.announcement_id)
+        self._store.record(self._clock.today, ActivityCategory.ANNOUNCEMENT, f"{notice.announcement_id} deleted")
         return self._store.get_site(site_id).remove_announcement(notice.announcement_id)
 
     def get(self, announcement_id: str) -> Announcement:

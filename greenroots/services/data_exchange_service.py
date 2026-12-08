@@ -12,10 +12,11 @@ import json
 import os
 
 from greenroots.exceptions import DataExchangeError, GreenRootsError
+from greenroots.models.activity import ActivityEntry
 from greenroots.models.allocation import Allocation
 from greenroots.models.announcement import Announcement
 from greenroots.models.charge import MaintenanceCharge
-from greenroots.models.enums import ConcessionReason, MembershipType
+from greenroots.models.enums import ActivityCategory, ConcessionReason, MembershipType
 from greenroots.models.facility import Facility
 from greenroots.models.person import PlotHolder, SiteManager
 from greenroots.models.plot import Plot
@@ -65,10 +66,15 @@ class DataExchangeService:
             "allocations": [store.allocations[k].to_dict() for k in sorted(store.allocations)],
             "charges": [store.charges[k].to_dict() for k in sorted(store.charges)],
             "receipts": [store.receipts[k].to_dict() for k in sorted(store.receipts)],
+            "activity": [entry.to_dict() for entry in store.activity],
         }
+
+    def _log(self, category: ActivityCategory, message: str) -> None:
+        self._store.record(self._clock.today, category, message)
 
     def export_json(self, file_path: str) -> str:
         path = self._prepare_path(file_path, ".json")
+        self._log(ActivityCategory.DATA, f"All data exported to JSON ({os.path.basename(path)})")
         try:
             with open(path, "w", encoding="utf-8") as handle:
                 json.dump(self.build_snapshot(), handle, indent=2, ensure_ascii=False)
@@ -87,7 +93,8 @@ class DataExchangeService:
             raise DataExchangeError(f"Could not read JSON from {file_path}: {error}") from error
         new_store, policy = self.store_from_snapshot(data)
         self._store.replace_with(new_store)
-        self._billing.replace_policy(policy)
+        self._billing.replace_policy(policy, log=False)
+        self._log(ActivityCategory.DATA, f"All data replaced by import of {os.path.basename(file_path)}")
         return {
             "sites": len(new_store.sites),
             "plot_holders": len(new_store.plot_holders),
@@ -177,6 +184,11 @@ class DataExchangeService:
                 receipt = Receipt.from_dict(item)
                 store.receipts[receipt.receipt_number] = receipt
                 store.ids.register_existing(receipt.receipt_number)
+
+            for item in data.get("activity", []):
+                entry = ActivityEntry.from_dict(item)
+                store.activity.append(entry)
+                store.ids.register_existing(entry.entry_id)
         except DataExchangeError:
             raise
         except (GreenRootsError, KeyError, TypeError, ValueError) as error:
@@ -191,6 +203,45 @@ class DataExchangeService:
             raise DataExchangeError(f"Duplicate email address {person.email}.")
         store.email_index[person.email] = person.person_id
         store.ids.register_existing(person.person_id)
+
+    # ================================================================== #
+    # Data protection: subject access request
+    # ================================================================== #
+    def build_subject_access_record(self, holder_id: str) -> dict:
+        """Everything held about one plot holder, as a member may request under UK GDPR."""
+        holder = self._store.get_plot_holder(holder_id)
+        allocations = [a for a in self._store.allocations.values() if a.plot_holder.person_id == holder.person_id]
+        charges = [c for c in self._store.charges.values() if c.plot_holder_id == holder.person_id]
+        receipts = [r for r in self._store.receipts.values() if r.plot_holder_id == holder.person_id]
+        return {
+            "format": "greenroots-subject-access",
+            "generated_on": str(self._clock.today),
+            "data_controller": "GreenRoots Community Association",
+            "purposes": [
+                "Administering your allotment plot allocation",
+                "Calculating, collecting and recording maintenance charges",
+                "Contacting you about your plot and your site",
+            ],
+            "personal_details": holder.to_dict(),
+            "allocations": [
+                {**a.to_dict(), "site": self._store.site_name(a.site_id), "plot_number": a.plot.plot_number}
+                for a in sorted(allocations, key=lambda a: a.allocation_id)
+            ],
+            "charges": [c.to_dict() for c in sorted(charges, key=lambda c: c.charge_id)],
+            "receipts": [r.to_dict() for r in sorted(receipts, key=lambda r: r.receipt_number)],
+        }
+
+    def export_subject_access(self, holder_id: str, file_path: str) -> str:
+        record = self.build_subject_access_record(holder_id)
+        path = self._prepare_path(file_path, ".json")
+        try:
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(record, handle, indent=2, ensure_ascii=False)
+        except OSError as error:
+            raise DataExchangeError(f"Could not write {path}: {error}") from error
+        self._log(ActivityCategory.PRIVACY, f"Personal data of {record['personal_details']['person_id']} exported "
+                                            "(subject access request)")
+        return path
 
     # ================================================================== #
     # CSV exports (for spreadsheets)
@@ -261,6 +312,7 @@ class DataExchangeService:
                         errors.append(f"Line {line_number}: {error}")
         except OSError as error:
             raise DataExchangeError(f"Could not read {file_path}: {error}") from error
+        self._log(ActivityCategory.DATA, f"CSV import: {imported} plot holder(s) added, {len(errors)} row(s) rejected")
         return imported, errors
 
     # ================================================================== #
@@ -275,6 +327,7 @@ class DataExchangeService:
                 writer.writerows(rows)
         except OSError as error:
             raise DataExchangeError(f"Could not write {path}: {error}") from error
+        self._log(ActivityCategory.DATA, f"CSV export written ({os.path.basename(path)})")
         return path
 
     @staticmethod

@@ -11,6 +11,7 @@ Allocation rules enforced here:
 
 from greenroots.exceptions import AllocationError, OperationNotAllowedError, ValidationError
 from greenroots.models.allocation import Allocation
+from greenroots.models.enums import ActivityCategory
 from greenroots.models.person import PlotHolder
 from greenroots.services.data_store import DataStore, SessionClock
 from greenroots.utils.simple_date import SimpleDate
@@ -22,6 +23,9 @@ class AllocationService:
     def __init__(self, store: DataStore, clock: SessionClock):
         self._store = store
         self._clock = clock
+
+    def _log(self, message: str) -> None:
+        self._store.record(self._clock.today, ActivityCategory.ALLOCATION, message)
 
     # ----- Create ----- #
     def allocate_plot(self, plot_id: str, holder_id: str, start_date: SimpleDate | str | None = None) -> Allocation:
@@ -41,6 +45,7 @@ class AllocationService:
         plot.mark_occupied()
         self._store.allocations[allocation.allocation_id] = allocation
         self._store.active_allocation_by_plot[plot.plot_id] = allocation.allocation_id
+        self._log(f"{allocation.allocation_id}: plot {plot.plot_id} allocated to {holder.person_id} from {start}")
         return allocation
 
     # ----- Modify ----- #
@@ -52,6 +57,7 @@ class AllocationService:
         if self.charges_for(allocation.allocation_id):
             raise OperationNotAllowedError("The start date cannot change after charges have been raised.")
         allocation.start_date = start
+        self._log(f"{allocation.allocation_id}: start date changed to {start}")
         return allocation
 
     def move_to_plot(self, allocation_id: str, new_plot_id: str) -> Allocation:
@@ -70,6 +76,7 @@ class AllocationService:
         old_plot.mark_available()
         self._store.active_allocation_by_plot.pop(old_plot.plot_id, None)
         self._store.active_allocation_by_plot[new_plot.plot_id] = allocation.allocation_id
+        self._log(f"{allocation.allocation_id}: moved from plot {old_plot.plot_id} to {new_plot.plot_id}")
         return allocation
 
     def transfer_to_holder(self, allocation_id: str, new_holder_id: str) -> Allocation:
@@ -78,16 +85,24 @@ class AllocationService:
         new_holder = self._store.get_plot_holder(new_holder_id)
         if new_holder.person_id != allocation.plot_holder.person_id:
             self._check_holder_limit(new_holder)
+        previous = allocation.plot_holder.person_id
         allocation.transfer_to_holder(new_holder)
+        self._log(f"{allocation.allocation_id}: transferred from {previous} to {new_holder.person_id}")
         return allocation
 
     # ----- End / remove ----- #
     def end_allocation(self, allocation_id: str, end_date: SimpleDate | str | None = None) -> Allocation:
         """End an allocation (keeps the record for history) and release the plot."""
         allocation = self._store.get_allocation(allocation_id)
-        allocation.end(SimpleDate.coerce(end_date) if end_date else self._clock.today)
+        end = SimpleDate.coerce(end_date) if end_date else self._clock.today
+        if end > self._clock.today:
+            raise ValidationError(
+                f"An allocation cannot end after today ({self._clock.today}); the plot is released immediately."
+            )
+        allocation.end(end)
         allocation.plot.mark_available()
         self._store.active_allocation_by_plot.pop(allocation.plot.plot_id, None)
+        self._log(f"{allocation.allocation_id}: ended on {end}; plot {allocation.plot.plot_id} released")
         return allocation
 
     def delete_allocation(self, allocation_id: str) -> Allocation:
@@ -100,6 +115,7 @@ class AllocationService:
         if allocation.is_active:
             allocation.plot.mark_available()
             self._store.active_allocation_by_plot.pop(allocation.plot.plot_id, None)
+        self._log(f"{allocation.allocation_id}: deleted (entered in error)")
         return self._store.allocations.pop(allocation.allocation_id)
 
     # ----- Queries ----- #
@@ -135,6 +151,8 @@ class AllocationService:
         return [c for c in self._store.charges.values() if c.allocation_id == allocation_id]
 
     def _check_holder_limit(self, holder: PlotHolder) -> None:
+        if holder.is_anonymised:
+            raise AllocationError(f"{holder.person_id} is an anonymised former member and cannot be given a plot.")
         active_count = sum(
             1 for a in self._store.allocations.values() if a.is_active and a.plot_holder.person_id == holder.person_id
         )

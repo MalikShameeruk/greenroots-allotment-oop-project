@@ -2,12 +2,13 @@
 
 from greenroots.exceptions import BillingError, DuplicateError, OperationNotAllowedError, PaymentError
 from greenroots.models.charge import ChargeLine, MaintenanceCharge
-from greenroots.models.enums import PaymentMethod, PaymentStatus
+from greenroots.models.enums import ActivityCategory, PaymentMethod, PaymentStatus
 from greenroots.models.payment import Payment, PaymentPlan
 from greenroots.models.receipt import Receipt
 from greenroots.services.charge_calculator import ChargeCalculator, ChargePolicy
 from greenroots.services.data_store import DataStore, SessionClock
 from greenroots.services.payment_gateway import SimulatedPaymentGateway
+from greenroots.utils.money import format_money
 from greenroots.utils.simple_date import SimpleDate
 
 
@@ -26,6 +27,9 @@ class BillingService:
         self._calculator = ChargeCalculator(policy or ChargePolicy())
         self._gateway = gateway or SimulatedPaymentGateway()
 
+    def _log(self, category: ActivityCategory, message: str) -> None:
+        self._store.record(self._clock.today, category, message)
+
     @property
     def policy(self) -> ChargePolicy:
         return self._calculator.policy
@@ -34,9 +38,13 @@ class BillingService:
     def calculator(self) -> ChargeCalculator:
         return self._calculator
 
-    def replace_policy(self, policy: ChargePolicy) -> None:
+    def replace_policy(self, policy: ChargePolicy, log: bool = True) -> None:
         """Use new charging rates. Existing charges keep the amounts they were issued with."""
         self._calculator = ChargeCalculator(policy)
+        if not log:
+            return
+        self._log(ActivityCategory.BILLING, "Charging rates updated: " + "; ".join(
+            f"{key}={value}" for key, value in policy.to_dict().items()))
 
     # ================================================================== #
     # Charges
@@ -55,12 +63,17 @@ class BillingService:
         issue_date: SimpleDate | str | None = None,
     ) -> MaintenanceCharge:
         allocation = self._store.get_allocation(allocation_id)
+        today = self._clock.today
+        if int(charge_year) > today.year + 1:
+            raise BillingError(f"Charges can be raised for {today.year + 1} at the latest, not {charge_year}.")
         key = (allocation.allocation_id, int(charge_year))
         if key in self._store.charged_periods:
             raise DuplicateError(f"Allocation {allocation.allocation_id} has already been charged for {charge_year}.")
         site = self._store.get_site(allocation.site_id)
         lines = self._calculator.calculate(allocation, site, int(charge_year))
-        issued = SimpleDate.coerce(issue_date) if issue_date else self._clock.today
+        issued = SimpleDate.coerce(issue_date) if issue_date else today
+        if issued > today:
+            raise BillingError(f"A charge cannot be issued with a date after today ({today}).")
         charge = MaintenanceCharge(
             self._store.ids.next_id("CHG", width=4),
             allocation.allocation_id,
@@ -75,6 +88,8 @@ class BillingService:
         )
         self._store.charges[charge.charge_id] = charge
         self._store.charged_periods.add(key)
+        self._log(ActivityCategory.BILLING, f"{charge.charge_id} raised for {allocation.allocation_id}, "
+                                            f"{charge_year}: {format_money(charge.total_pence)}")
         return charge
 
     def generate_annual_charges(self, charge_year: int) -> tuple[list[MaintenanceCharge], list[str]]:
@@ -95,6 +110,7 @@ class BillingService:
     def change_payment_plan(self, charge_id: str, plan: PaymentPlan) -> MaintenanceCharge:
         charge = self._store.get_charge(charge_id)
         charge.change_payment_plan(plan)
+        self._log(ActivityCategory.BILLING, f"{charge.charge_id} payment arrangement set to {plan.name()}")
         return charge
 
     def cancel_charge(self, charge_id: str) -> MaintenanceCharge:
@@ -103,6 +119,7 @@ class BillingService:
         if charge.payments:
             raise OperationNotAllowedError("A charge with payments cannot be cancelled.")
         self._store.charged_periods.discard((charge.allocation_id, charge.charge_year))
+        self._log(ActivityCategory.BILLING, f"{charge.charge_id} cancelled (raised in error)")
         return self._store.charges.pop(charge.charge_id)
 
     def get_charge(self, charge_id: str) -> MaintenanceCharge:
@@ -152,6 +169,8 @@ class BillingService:
         paid_on = SimpleDate.coerce(payment_date) if payment_date else self._clock.today
         if not isinstance(method, PaymentMethod):
             raise PaymentError("Choose a valid payment method.")
+        if paid_on > self._clock.today:
+            raise PaymentError(f"A payment cannot be dated after today ({self._clock.today}).")
         charge.validate_payment(amount_pence, paid_on)
 
         result = self._gateway.process(amount_pence, method)
@@ -163,6 +182,8 @@ class BillingService:
         payment = Payment(payment_id, charge.charge_id, amount_pence, paid_on, method, reference, result.authorisation_code)
         charge.add_payment(payment)
         receipt = self._issue_receipt(charge, payment)
+        self._log(ActivityCategory.PAYMENT, f"{payment.payment_id} of {format_money(amount_pence)} for {charge.charge_id} "
+                                            f"by {method.label}; receipt {receipt.receipt_number}")
         return payment, receipt
 
     def _issue_receipt(self, charge: MaintenanceCharge, payment: Payment) -> Receipt:

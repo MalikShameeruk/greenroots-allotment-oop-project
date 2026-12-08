@@ -1,7 +1,7 @@
 """Plot holder and site manager management (requirement c)."""
 
 from greenroots.exceptions import AllocationError, DuplicateError, OperationNotAllowedError, ValidationError
-from greenroots.models.enums import ConcessionReason, MembershipType
+from greenroots.models.enums import ActivityCategory, ConcessionReason, MembershipType
 from greenroots.models.person import ConcessionaryMember, Person, PlotHolder, SiteManager, StandardMember
 from greenroots.services.data_store import DataStore, SessionClock
 from greenroots.utils.simple_date import SimpleDate
@@ -14,6 +14,9 @@ class MemberService:
     def __init__(self, store: DataStore, clock: SessionClock):
         self._store = store
         self._clock = clock
+
+    def _log(self, category: ActivityCategory, message: str) -> None:
+        self._store.record(self._clock.today, category, message)
 
     # ================================================================== #
     # Plot holders
@@ -30,6 +33,9 @@ class MemberService:
         registration_date: SimpleDate | str | None = None,
     ) -> PlotHolder:
         self._ensure_email_free(email)
+        registered = SimpleDate.coerce(registration_date) if registration_date else self._clock.today
+        if registered > self._clock.today:
+            raise ValidationError(f"The registration date cannot be after today ({self._clock.today}).")
         holder_id = self._store.ids.next_id("PH", width=4)
         holder = self._build_holder(
             holder_id,
@@ -38,12 +44,13 @@ class MemberService:
             email,
             phone,
             address,
-            registration_date or self._clock.today,
+            registered,
             membership_type,
             concession_reason,
         )
         self._store.plot_holders[holder_id] = holder
         self._store.email_index[holder.email] = holder_id
+        self._log(ActivityCategory.MEMBER, f"Plot holder {holder_id} registered ({holder.membership_type.label})")
         return holder
 
     def update_plot_holder(
@@ -56,9 +63,11 @@ class MemberService:
         address: str | None = None,
     ) -> PlotHolder:
         holder = self._store.get_plot_holder(holder_id)
+        self._ensure_not_anonymised(holder)
         self._update_contact_details(holder, first_name, last_name, email, phone)
         if address is not None and address.strip():
             holder.address = address
+        self._log(ActivityCategory.MEMBER, f"Plot holder {holder.person_id} contact details updated")
         return holder
 
     def change_membership(
@@ -74,6 +83,7 @@ class MemberService:
         already issued are not changed; the new rate applies to future charges.
         """
         old = self._store.get_plot_holder(holder_id)
+        self._ensure_not_anonymised(old)
         new = self._build_holder(
             old.person_id,
             old.first_name,
@@ -95,21 +105,49 @@ class MemberService:
             if allocation.plot_holder.person_id == old.person_id:
                 allocation.relink_holder(new)
         self._store.plot_holders[old.person_id] = new
+        self._log(ActivityCategory.MEMBER, f"Plot holder {new.person_id} membership changed to {new.membership_type.label}")
         return new
 
     def delete_plot_holder(self, holder_id: str) -> PlotHolder:
         holder = self._store.get_plot_holder(holder_id)
         if self.active_allocations_for(holder.person_id):
             raise OperationNotAllowedError(f"{holder.full_name} still holds a plot. End the allocation first.")
-        owed = sum(
-            charge.outstanding_pence
-            for charge in self._store.charges.values()
-            if charge.plot_holder_id == holder.person_id
-        )
-        if owed > 0:
+        charges = [c for c in self._store.charges.values() if c.plot_holder_id == holder.person_id]
+        if sum(charge.outstanding_pence for charge in charges) > 0:
             raise OperationNotAllowedError(f"{holder.full_name} has an outstanding balance and cannot be removed.")
+        if charges:
+            raise OperationNotAllowedError(
+                f"{holder.full_name} has {len(charges)} charge(s) in the financial records, which must be kept. "
+                "Use 'Anonymise' to remove their personal details instead."
+            )
         self._store.email_index.pop(holder.email, None)
+        self._log(ActivityCategory.PRIVACY, f"Plot holder {holder.person_id} deleted (no financial records)")
         return self._store.plot_holders.pop(holder.person_id)
+
+    def anonymise_plot_holder(self, holder_id: str) -> PlotHolder:
+        """Remove a former member's personal data but keep their financial history.
+
+        Allowed only when the member holds no plot and owes nothing. Names,
+        contact details and any concession reason are replaced, and the payer
+        name on their receipts is redacted. The holder ID, charges and payments
+        stay, so the accounts still balance.
+        """
+        holder = self._store.get_plot_holder(holder_id)
+        self._ensure_not_anonymised(holder)
+        if self.active_allocations_for(holder.person_id):
+            raise OperationNotAllowedError(f"{holder.full_name} still holds a plot. End the allocation first.")
+        owed = sum(c.outstanding_pence for c in self._store.charges.values() if c.plot_holder_id == holder.person_id)
+        if owed > 0:
+            raise OperationNotAllowedError(f"{holder.full_name} has an outstanding balance and cannot be anonymised yet.")
+        old_email = holder.email
+        holder.anonymise(f"removed.{holder.person_id.lower()}@anonymised.invalid")
+        self._store.email_index.pop(old_email, None)
+        self._store.email_index[holder.email] = holder.person_id
+        for receipt in self._store.receipts.values():
+            if receipt.plot_holder_id == holder.person_id:
+                receipt.redact_payer(holder.full_name)
+        self._log(ActivityCategory.PRIVACY, f"Plot holder {holder.person_id} anonymised; financial records kept")
+        return holder
 
     def get_plot_holder(self, holder_id: str) -> PlotHolder:
         return self._store.get_plot_holder(holder_id)
@@ -143,6 +181,7 @@ class MemberService:
         manager = SiteManager(self._store.ids.next_id("MGR", width=3), first_name, last_name, email, phone)
         self._store.site_managers[manager.person_id] = manager
         self._store.email_index[manager.email] = manager.person_id
+        self._log(ActivityCategory.MEMBER, f"Site manager {manager.person_id} registered")
         return manager
 
     def update_site_manager(
@@ -155,6 +194,7 @@ class MemberService:
     ) -> SiteManager:
         manager = self._store.get_site_manager(manager_id)
         self._update_contact_details(manager, first_name, last_name, email, phone)
+        self._log(ActivityCategory.MEMBER, f"Site manager {manager.person_id} contact details updated")
         return manager
 
     def delete_site_manager(self, manager_id: str) -> SiteManager:
@@ -164,6 +204,7 @@ class MemberService:
             names = ", ".join(site.name for site in managed)
             raise OperationNotAllowedError(f"{manager.full_name} still manages: {names}. Reassign these sites first.")
         self._store.email_index.pop(manager.email, None)
+        self._log(ActivityCategory.PRIVACY, f"Site manager {manager.person_id} deleted")
         return self._store.site_managers.pop(manager.person_id)
 
     def get_site_manager(self, manager_id: str) -> SiteManager:
@@ -182,6 +223,11 @@ class MemberService:
     # ================================================================== #
     # Shared helpers
     # ================================================================== #
+    @staticmethod
+    def _ensure_not_anonymised(holder: PlotHolder) -> None:
+        if holder.is_anonymised:
+            raise OperationNotAllowedError(f"{holder.person_id} is an anonymised former member and cannot be changed.")
+
     def _ensure_email_free(self, email: str, ignore_person_id: str | None = None) -> None:
         cleaned = require_email(email)
         owner = self._store.email_index.get(cleaned)
@@ -225,6 +271,8 @@ class MemberService:
         if membership_type is MembershipType.CONCESSIONARY:
             if concession_reason is None:
                 raise ValidationError("A concession reason is required for a concessionary member.")
+            if concession_reason is ConcessionReason.WITHHELD:
+                raise ValidationError("'Withheld' is reserved for anonymised records. Choose a real concession reason.")
             return ConcessionaryMember(
                 holder_id, first_name, last_name, email, phone, address, registration_date, concession_reason
             )

@@ -218,6 +218,30 @@ class TextReports:
             f"  Total received: {format_money(sum(r['amount_pence'] for r in rows))}",
         ])
 
+    def overdue_charges(self) -> str:
+        rows = self._system.reports.overdue_charges()
+        return "\n".join([
+            format_heading(f"OVERDUE CHARGES - as at {self._system.today}"),
+            format_table(
+                ["Charge ID", "Plot holder", "Email", "Site", "Due since", "Days", "Arrears", "Outstanding"],
+                [[r["charge_id"], f"{r['holder']} ({r['holder_id']})", r["email"], r["site"], r["due_date"],
+                  r["days_overdue"], format_money(r["arrears_pence"]), format_money(r["outstanding_pence"])]
+                 for r in rows],
+            ),
+            f"  Total arrears: {format_money(sum(r['arrears_pence'] for r in rows))}",
+        ])
+
+    def activity_log(self, limit: int = 50) -> str:
+        entries = self._system.reports.activity_log(limit=limit)
+        return "\n".join([
+            format_heading(f"ACTIVITY LOG - latest {min(limit, len(entries))} of {len(self._system.store.activity)} entries"),
+            format_table(
+                ["Log ID", "Date", "Area", "What happened"],
+                [[e.entry_id, e.date, e.category.label, e.message] for e in entries],
+                max_width=90,
+            ),
+        ])
+
     # ----- Announcements ----- #
     def announcement_table(self, notices) -> str:
         today = self._system.today
